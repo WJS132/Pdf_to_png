@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PDF → PNG (Foldery ZIP)</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <style>
+    :root {
+      --bg: #0f1115;
+      --card: #181b22;
+      --border: #2a2f3a;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #3b82f6;
+      --accent-hover: #2563eb;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .container {
+      width: 100%;
+      max-width: 540px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 28px;
+    }
+    h1 { margin: 0 0 8px; font-size: 1.35rem; }
+    p.sub { margin: 0 0 22px; color: var(--muted); font-size: 0.92rem; }
+    .dropzone {
+      border: 2px dashed var(--border);
+      border-radius: 10px;
+      padding: 32px 16px;
+      text-align: center;
+      cursor: pointer;
+      transition: border-color 0.2s, background 0.2s;
+    }
+    .dropzone:hover, .dropzone.dragover {
+      border-color: var(--accent);
+      background: rgba(59, 130, 246, 0.06);
+    }
+    .dropzone input { display: none; }
+    .controls {
+      display: flex;
+      gap: 12px;
+      margin-top: 18px;
+      align-items: center;
+      justify-content: space-between;
+    }
+    select, button {
+      padding: 10px 14px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #111318;
+      color: var(--text);
+      font-size: 0.92rem;
+    }
+    button {
+      background: var(--accent);
+      border-color: var(--accent);
+      font-weight: 600;
+      cursor: pointer;
+      flex: 1;
+    }
+    button:hover:not(:disabled) { background: var(--accent-hover); }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .file-list {
+      margin-top: 16px;
+      font-size: 0.86rem;
+      color: var(--muted);
+      max-height: 140px;
+      overflow-y: auto;
+    }
+    .file-list div {
+      padding: 4px 0;
+      border-bottom: 1px solid rgba(255,255,255,0.05);
+    }
+    #status {
+      margin-top: 16px;
+      font-size: 0.9rem;
+      color: #60a5fa;
+      min-height: 1.2em;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>PDF → PNG z podziałem na foldery</h1>
+    <p class="sub">Każdy PDF trafi do osobnego folderu w pliku ZIP, a strony dostaną jego nazwę.</p>
+
+    <label class="dropzone" id="dropzone">
+      <input type="file" id="fileInput" accept="application/pdf" multiple />
+      <div>Kliknij tutaj lub przeciągnij pliki <strong>.pdf</strong></div>
+    </label>
+
+    <div class="file-list" id="fileList"></div>
+
+    <div class="controls">
+      <select id="scaleSelect" title="Jakość obrazu">
+        <option value="2">Standard (144 DPI)</option>
+        <option value="3" selected>Wysoka – wzory mat. (216 DPI)</option>
+        <option value="4">Bardzo wysoka (288 DPI)</option>
+      </select>
+      <button id="convertBtn" disabled>Konwertuj i pobierz ZIP</button>
+    </div>
+
+    <div id="status"></div>
+  </div>
+
+  <script>
+    pdfjsLib.GlobalWorkerOptions.workerSrc =
+      'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+    const fileInput = document.getElementById('fileInput');
+    const dropzone = document.getElementById('dropzone');
+    const fileList = document.getElementById('fileList');
+    const convertBtn = document.getElementById('convertBtn');
+    const scaleSelect = document.getElementById('scaleSelect');
+    const statusEl = document.getElementById('status');
+
+    let selectedFiles = [];
+
+    function updateFiles(files) {
+      selectedFiles = Array.from(files).filter(f => f.name.toLowerCase().endsWith('.pdf'));
+      fileList.innerHTML = selectedFiles
+        .map(f => `<div>📄 ${f.name} (${(f.size / 1024).toFixed(0)} KB)</div>`)
+        .join('');
+      convertBtn.disabled = selectedFiles.length === 0;
+      statusEl.textContent = selectedFiles.length
+        ? `Wybrano plików: ${selectedFiles.length}`
+        : '';
+    }
+
+    fileInput.addEventListener('change', e => updateFiles(e.target.files));
+
+    dropzone.addEventListener('dragover', e => {
+      e.preventDefault();
+      dropzone.classList.add('dragover');
+    });
+    dropzone.addEventListener('dragleave', () => dropzone.classList.remove('dragover'));
+    dropzone.addEventListener('drop', e => {
+      e.preventDefault();
+      dropzone.classList.remove('dragover');
+      updateFiles(e.dataTransfer.files);
+    });
+
+    convertBtn.addEventListener('click', async () => {
+      if (!selectedFiles.length) return;
+      convertBtn.disabled = true;
+      const scale = Number(scaleSelect.value);
+      const zip = new JSZip();
+
+      try {
+        for (let fIdx = 0; fIdx < selectedFiles.length; fIdx++) {
+          const file = selectedFiles[fIdx];
+          const baseName = file.name.replace(/\.pdf$/i, '');
+          const folder = zip.folder(baseName);
+
+          const buffer = await file.arrayBuffer();
+          const pdf = await pdfjsLib.getDocument({ data: buffer }).promise;
+          const padLen = Math.max(2, String(pdf.numPages).length);
+
+          for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
+            statusEl.textContent = `Plik ${fIdx + 1}/${selectedFiles.length}: ${baseName} (strona ${pageNum}/${pdf.numPages})...`;
+
+            const page = await pdf.getPage(pageNum);
+            const viewport = page.getViewport({ scale });
+            const canvas = document.createElement('canvas');
+            canvas.width = viewport.width;
+            canvas.height = viewport.height;
+
+            const ctx = canvas.getContext('2d');
+            await page.render({ canvasContext: ctx, viewport }).promise;
+
+            const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+            const pageTag = String(pageNum).padStart(padLen, '0');
+            folder.file(`${baseName}_${pageTag}.png`, blob);
+
+            canvas.width = 0;
+            canvas.height = 0;
+          }
+        }
+
+        statusEl.textContent = 'Pakowanie archiwum ZIP...';
+        const zipBlob = await zip.generateAsync({ type: 'blob' });
+        const zipName = selectedFiles.length === 1
+          ? `${selectedFiles[0].name.replace(/\.pdf$/i, '')}_png.zip`
+          : 'pdf_do_png.zip';
+
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(zipBlob);
+        link.download = zipName;
+        link.click();
+        URL.revokeObjectURL(link.href);
+
+        statusEl.textContent = 'Gotowe! Archiwum zostało pobrane.';
+      } catch (err) {
+        console.error(err);
+        statusEl.textContent = `Błąd: ${err.message}`;
+      } finally {
+        convertBtn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
